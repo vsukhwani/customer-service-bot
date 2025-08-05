@@ -111,26 +111,47 @@ class CustomerServiceBot:
     
     def _generate_rag_response(self, user_input: str) -> str:
         """Generate a response using RAG (Retrieval-Augmented Generation)."""
-        # Get relevant context from knowledge base
-        context = self._get_knowledge_base_context(user_input)
-        
-        if not context or context == "No relevant information found in knowledge base.":
-            # Fall back to conversation without RAG
-            return self._generate_conversation_response(user_input)
-        
-        # Create RAG prompt
-        rag_prompt = PromptTemplate(
-            template=RAG_PROMPT_TEMPLATE,
-            input_variables=["context", "question"]
-        )
-        
         try:
+            # Get relevant context from knowledge base
+            context = self._get_knowledge_base_context(user_input)
+            
+            if not context or context == "No relevant information found in knowledge base.":
+                # Fall back to conversation without RAG
+                return self._generate_conversation_response(user_input)
+            
+            # Create RAG prompt
+            rag_prompt = PromptTemplate(
+                template=RAG_PROMPT_TEMPLATE,
+                input_variables=["context", "question"]
+            )
+            
             # Generate response using LLM with context
             formatted_prompt = rag_prompt.format(context=context, question=user_input)
-            response = self.llm(formatted_prompt)
-            return response.strip()
+            
+            try:
+                # Try invoking the model with the modern method first
+                if hasattr(self.llm, 'invoke'):
+                    response = self.llm.invoke(formatted_prompt)
+                    if hasattr(response, 'content'):
+                        return response.content.strip()
+                    else:
+                        return str(response).strip()
+                # Fall back to call method
+                else:
+                    response = self.llm(formatted_prompt)
+                    if isinstance(response, str):
+                        return response.strip()
+                    elif hasattr(response, 'content'):
+                        return response.content.strip()
+                    else:
+                        return str(response).strip()
+            except Exception as e:
+                logger.error(f"LLM call error: {str(e)}")
+                # Fall back to conversation response
+                return self._generate_conversation_response(user_input)
+                
         except Exception as e:
-            logger.error(f"Error generating RAG response: {e}")
+            logger.error(f"Error generating RAG response: {str(e)}")
             return self._generate_conversation_response(user_input)
     
     def _generate_conversation_response(self, user_input: str) -> str:
@@ -157,11 +178,16 @@ class CustomerServiceBot:
         if escalation_requested:
             response = ESCALATION_MESSAGE
         else:
-            # Generate response using RAG if knowledge base is available
-            kb_info = self.knowledge_base.get_collection_info()
-            if kb_info.get("status") == "ready":
-                response = self._generate_rag_response(user_input)
-            else:
+            try:
+                # Generate response using RAG if knowledge base is available
+                kb_info = self.knowledge_base.get_collection_info()
+                if kb_info.get("status") == "ready":
+                    response = self._generate_rag_response(user_input)
+                else:
+                    response = self._generate_conversation_response(user_input)
+            except Exception as e:
+                logger.error(f"Error generating response: {str(e)}")
+                # Fall back to conversation response
                 response = self._generate_conversation_response(user_input)
         
         # Add messages to memory
