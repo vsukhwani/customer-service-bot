@@ -3,6 +3,8 @@
 import streamlit as st
 import logging
 import sys
+import re
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -14,12 +16,15 @@ from chatbot import CustomerServiceBot
 from chatbot.memory import ConversationMemory
 from config.settings import settings
 from utils.helpers import check_ollama_connection, get_system_status
+from utils.config_reloader import reload_env_settings, update_env_file
 
 # Configure logging
 logging.basicConfig(
     level=getattr(logging, settings.LOG_LEVEL.upper()),
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
+
+logger = logging.getLogger(__name__)
 
 # Page configuration
 st.set_page_config(
@@ -79,32 +84,61 @@ def initialize_session_state():
 def check_system_status():
     """Check system status and display in sidebar."""
     status = get_system_status()
-    ollama_status = status['ollama']
+    llm_status = status['llm']
+    
+    # Get provider information
+    env_info = status.get('env_file', {})
+    env_provider = env_info.get('provider')
+    settings_provider = env_info.get('settings_provider')
+    provider = settings_provider  # Use settings provider for display since that's what's active
     
     st.sidebar.markdown("### 🔧 System Status")
     
-    # Ollama status
-    if ollama_status['status'] == 'connected':
-        status_color = "status-online"
-        status_text = "✅ Connected"
-        model_available = ollama_status.get('model_available', False)
-        if not model_available:
-            status_color = "status-warning"
-            status_text = "⚠️ Model Missing"
-    else:
-        status_color = "status-offline"
-        status_text = "❌ Disconnected"
+    # Add environment diagnostics
+    providers_match = env_info.get('match', False)
     
-    st.sidebar.markdown(
-        f'<div><span class="status-indicator {status_color}"></span><strong>Ollama:</strong> {status_text}</div>',
-        unsafe_allow_html=True
-    )
+    if not providers_match:
+        st.sidebar.warning(f"⚠️ **Provider Mismatch**: .env={env_provider}, settings={settings_provider}")
+        st.sidebar.info("App restart required to apply changes from .env file")
+    
+    # LLM Provider Status
+    if provider == "ollama":
+        # Ollama status
+        if llm_status['status'] == 'connected':
+            status_color = "status-online"
+            status_text = "✅ Connected"
+            model_available = llm_status.get('model_available', False)
+            if not model_available:
+                status_color = "status-warning"
+                status_text = "⚠️ Model Missing"
+        else:
+            status_color = "status-offline"
+            status_text = "❌ Disconnected"
+        
+        st.sidebar.markdown(
+            f'<div><span class="status-indicator {status_color}"></span><strong>Ollama:</strong> {status_text}</div>',
+            unsafe_allow_html=True
+        )
+    elif provider == "groq":
+        # Groq API status
+        if llm_status['status'] == 'connected':
+            status_color = "status-online"
+            status_text = "✅ Connected"
+        else:
+            status_color = "status-offline"
+            status_text = "❌ API Error"
+        
+        st.sidebar.markdown(
+            f'<div><span class="status-indicator {status_color}"></span><strong>Groq API:</strong> {status_text}</div>',
+            unsafe_allow_html=True
+        )
     
     # Model information
+    st.sidebar.markdown(f"**Provider:** {provider.capitalize()}")
     st.sidebar.markdown(f"**Model:** {settings.MODEL_NAME}")
     st.sidebar.markdown(f"**Temperature:** {settings.TEMPERATURE}")
     
-    return ollama_status
+    return llm_status
 
 def initialize_chatbot():
     """Initialize or get the chatbot instance."""
@@ -233,34 +267,169 @@ def main():
     # Header
     st.markdown(f'<h1 class="main-header">🤖 {settings.COMPANY_NAME} Customer Service</h1>', unsafe_allow_html=True)
     
-    # Check system status
-    ollama_status = check_system_status()
+    # Provider selection in sidebar
+    st.sidebar.markdown("### 🚀 LLM Provider")
     
-    # Check if system is ready
-    if ollama_status['status'] != 'connected':
-        st.error("🚫 **System Not Ready**")
-        st.markdown(f"**Issue:** {ollama_status['message']}")
+    # Get latest settings from .env file
+    env_settings = reload_env_settings()
+    current_env_provider = env_settings.get("provider", "ollama")
+    
+    # Get provider from settings module for comparison
+    settings_provider = settings.LLM_PROVIDER
+    
+    # Log diagnostic information
+    logger.info(f"Current provider from .env: {current_env_provider}")
+    logger.info(f"Current provider from settings: {settings_provider}")
+    
+    # Display provider mismatch warning if needed
+    if current_env_provider != settings_provider:
+        st.sidebar.warning(
+            f"⚠️ **Configuration Mismatch Detected**\n\n"
+            f"Environment file: **{current_env_provider}**\n"
+            f"Loaded settings: **{settings_provider}**\n\n"
+            "A full application restart is required to apply changes."
+        )
+    
+    # Provider selector
+    selected_provider = st.sidebar.radio(
+        "Select LLM Provider",
+        options=["groq", "ollama"],  # Changed order to put Groq first
+        index=0 if current_env_provider == "groq" else 1,
+        help="Choose between cloud-based Groq (recommended) or local Ollama",
+        key="provider_selector"
+    )
+    
+    # Detect if provider was changed
+    if selected_provider != current_env_provider:
+        st.sidebar.warning(
+            f"⚠️ Provider will change from **{current_env_provider}** to **{selected_provider}**\n\n"
+            "Click 'Apply Provider Change' to update configuration."
+        )
         
-        with st.expander("🔧 Setup Instructions"):
-            st.markdown("""
-            **Prerequisites:**
-            1. Install Ollama from [ollama.ai](https://ollama.ai/download)
-            2. Start Ollama service
-            3. Pull required models:
-               ```
-               ollama pull llama3.2
-               ollama pull nomic-embed-text
-               ```
-            4. Run the knowledge base setup:
-               ```
-               python setup_knowledge_base.py
-               ```
-            """)
+        # Create columns for action buttons
+        col1, col2 = st.sidebar.columns(2)
+        
+        if col1.button("Apply Provider Change", key="apply_provider"):
+            # Update the .env file
+            update_result = update_env_file("LLM_PROVIDER", selected_provider)
+            
+            if update_result["success"]:
+                # Successfully updated .env
+                st.sidebar.success(f"✅ Provider updated to **{selected_provider.upper()}**")
+                
+                # Get the updated settings
+                updated_settings = reload_env_settings()
+                
+                # Show restart instructions with clear details
+                st.sidebar.info(
+                    "### **RESTART REQUIRED**\n\n"
+                    "To apply the changes, please restart the application:\n\n"
+                    "1. Go to the terminal where you started the app\n"
+                    "2. Press **CTRL+C** to stop the application\n"
+                    "3. Run the restart script:\n"
+                    "   • Windows: `restart.bat` or `.\restart.ps1`\n"
+                    "   • Unix: `./restart.sh`"
+                )
+                
+                # Create button to open the restart guide
+                if st.sidebar.button("📋 Restart Guide", key="restart_guide"):
+                    st.sidebar.markdown("""
+                    ### 🔄 Manual Restart Steps
+                    
+                    1. **Stop the current application** by pressing CTRL+C in the terminal
+                    2. **Run diagnostics** to check your setup:
+                       ```
+                       python utils/diagnostics.py
+                       ```
+                    3. **Restart the application**:
+                       ```
+                       streamlit run app.py
+                       ```
+                    
+                    Or simply run the restart script:
+                    ```
+                    restart.bat    # Windows cmd
+                    ./restart.ps1  # Windows PowerShell
+                    ./restart.sh   # Linux/Mac
+                    ```
+                    """)
+                
+                # Provider-specific setup instructions
+                if selected_provider == "ollama":
+                    st.sidebar.info(
+                        "### **OLLAMA SETUP**\n\n"
+                        "Before restarting, ensure Ollama is running:\n\n"
+                        "1. Make sure Ollama is installed\n"
+                        "2. Run `ollama pull llama3.2` to download the model\n"
+                        "3. Verify Ollama service is running"
+                    )
+                else:  # groq
+                    st.sidebar.info(
+                        "### **GROQ SETUP**\n\n"
+                        "Before restarting, ensure your Groq API key is set:\n\n"
+                        "1. Get your API key from [console.groq.com/keys](https://console.groq.com/keys)\n"
+                        "2. Verify API key is in your .env file"
+                    )
+                
+                # Log the change
+                logger.info(f"Provider changed from {current_env_provider} to {selected_provider}")
+                
+                # Stop further execution to encourage restart
+                st.stop()
+            else:
+                # Error updating .env
+                st.sidebar.error(f"❌ Failed to update provider: {update_result.get('error', 'Unknown error')}")
+        
+        if col2.button("Cancel", key="cancel_provider"):
+            # Reset the radio button and rerun
+            st.session_state.provider_selector = current_env_provider
+            st.rerun()
+    
+    # Check system status after provider is determined
+    llm_status = check_system_status()
+    
+    # Get active provider - prioritize env file provider since it's the most up-to-date
+    active_provider = current_env_provider
+    
+    if llm_status['status'] != 'connected':
+        st.error("🚫 **System Not Ready**")
+        st.markdown(f"**Issue:** {llm_status['message']}")
+        
+        if active_provider == "ollama":
+            with st.expander("🔧 Ollama Setup Instructions"):
+                st.markdown("""
+                **Prerequisites:**
+                1. Install Ollama from [ollama.ai](https://ollama.ai/download)
+                2. Start Ollama service
+                3. Pull required models:
+                   ```
+                   ollama pull llama3.2
+                   ollama pull nomic-embed-text
+                   ```
+                4. Run the knowledge base setup:
+                   ```
+                   python setup_knowledge_base.py
+                   ```
+                """)
+        elif active_provider == "groq":
+            with st.expander("🔧 Groq Setup Instructions"):
+                st.markdown("""
+                **Prerequisites:**
+                1. Get a Groq API key from [groq.com](https://console.groq.com/keys)
+                2. Add your API key to the .env file:
+                   ```
+                   GROQ_API_KEY=your_api_key_here
+                   ```
+                3. Run the knowledge base setup:
+                   ```
+                   python setup_knowledge_base.py
+                   ```
+                """)
         return
     
-    if not ollama_status.get('model_available', False):
+    if active_provider == "ollama" and not llm_status.get('model_available', False):
         st.warning("⚠️ **Required Model Missing**")
-        st.markdown(f"Please pull the required model: `ollama pull {settings.MODEL_NAME}`")
+        st.markdown(f"Please pull the required model: `ollama pull {settings.OLLAMA_MODEL_NAME}`")
         return
     
     # Initialize chatbot
@@ -282,9 +451,17 @@ def main():
     
     # Footer
     st.markdown("---")
+    
+    # Get the model name based on the active provider
+    if settings.LLM_PROVIDER == "ollama":
+        model_info = f"Ollama & {settings.OLLAMA_MODEL_NAME}"
+    else:
+        model_info = f"Groq & {settings.GROQ_MODEL_NAME}"
+    
     st.markdown(
         f"<div style='text-align: center; color: #666; font-size: 0.8rem;'>"
-        f"Powered by LangChain, Ollama & Llama3.2 | Session: {st.session_state.session_id or 'Not Started'}"
+        f"Powered by LangChain, {model_info} | Provider: {settings.LLM_PROVIDER.upper()} | "
+        f"Session: {st.session_state.session_id or 'Not Started'}"
         f"</div>",
         unsafe_allow_html=True
     )

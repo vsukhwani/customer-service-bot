@@ -11,7 +11,7 @@ sys.path.insert(0, str(project_root))
 
 from chatbot.knowledge_base import KnowledgeBase
 from config.settings import settings
-from utils.helpers import check_ollama_connection
+from utils.helpers import check_llm_connection
 
 # Configure logging
 logging.basicConfig(
@@ -26,29 +26,36 @@ def main():
     print("🤖 Customer Service Bot - Knowledge Base Setup")
     print("=" * 50)
     
-    # Check Ollama connection
-    print("Checking Ollama connection...")
-    ollama_status = check_ollama_connection()
-    print(f"Ollama Status: {ollama_status['status']}")
+    # Check LLM connection
+    print(f"Checking {settings.LLM_PROVIDER} connection...")
+    llm_status = check_llm_connection()
+    print(f"Status: {llm_status['status']}")
     
-    if ollama_status['status'] != 'connected':
-        print(f"❌ Error: {ollama_status['message']}")
-        print("\nPlease ensure Ollama is running and try again.")
-        print("Installation instructions:")
-        print("1. Download Ollama from https://ollama.ai/download")
-        print("2. Install and start Ollama")
-        print("3. Run: ollama pull llama3.2")
-        print("4. Run: ollama pull nomic-embed-text")
+    if llm_status['status'] != 'connected':
+        print(f"❌ Error: {llm_status['message']}")
+        
+        if settings.LLM_PROVIDER == "ollama":
+            print("\nPlease ensure Ollama is running and try again.")
+            print("Installation instructions:")
+            print("1. Download Ollama from https://ollama.ai/download")
+            print("2. Install and start Ollama")
+            print("3. Run: ollama pull llama3.2")
+            print("4. Run: ollama pull nomic-embed-text")
+        elif settings.LLM_PROVIDER == "groq":
+            print("\nPlease ensure your Groq API key is valid:")
+            print("1. Get a Groq API key from https://console.groq.com/keys")
+            print("2. Add it to your .env file: GROQ_API_KEY=your-key-here")
+        
         return False
     
-    if not ollama_status.get('model_available', False):
-        print(f"❌ Required model '{settings.MODEL_NAME}' not found.")
-        print(f"Available models: {', '.join(ollama_status.get('available_models', []))}")
+    if settings.LLM_PROVIDER == "ollama" and not llm_status.get('model_available', False):
+        print(f"❌ Required model '{settings.OLLAMA_MODEL_NAME}' not found.")
+        print(f"Available models: {', '.join(llm_status.get('available_models', []))}")
         print(f"\nPlease pull the required model:")
-        print(f"ollama pull {settings.MODEL_NAME}")
+        print(f"ollama pull {settings.OLLAMA_MODEL_NAME}")
         return False
     
-    print(f"✅ Ollama is running with {settings.MODEL_NAME}")
+    print(f"✅ {settings.LLM_PROVIDER.capitalize()} is connected with {llm_status.get('model', '')}")
     
     # Initialize knowledge base
     print("\nInitializing knowledge base...")

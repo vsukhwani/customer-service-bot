@@ -18,6 +18,7 @@ except ImportError:
 
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from langchain.schema import Document
+from langchain.embeddings.base import Embeddings
 from langchain_community.document_loaders import (
     TextLoader, 
     PDFMinerLoader, 
@@ -25,6 +26,21 @@ from langchain_community.document_loaders import (
     DirectoryLoader
 )
 from langchain_ollama import OllamaEmbeddings
+try:
+    from langchain_groq import GroqEmbeddings
+except ImportError:
+    GroqEmbeddings = None
+
+# Fallback embeddings
+from langchain_community.embeddings import FakeEmbeddings
+
+# Try to import HuggingFaceEmbeddings - we'll check again when needed
+try:
+    from langchain_community.embeddings import HuggingFaceEmbeddings
+    HUGGINGFACE_AVAILABLE = True
+except ImportError:
+    HUGGINGFACE_AVAILABLE = False
+    HuggingFaceEmbeddings = None
 
 from config.settings import settings
 
@@ -33,12 +49,65 @@ logger = logging.getLogger(__name__)
 class KnowledgeBase:
     """Manages the knowledge base for customer service information."""
     
+    def _initialize_embeddings(self) -> Embeddings:
+        """Initialize embeddings based on the provider setting."""
+        if settings.LLM_PROVIDER == "ollama":
+            return OllamaEmbeddings(
+                base_url=settings.OLLAMA_BASE_URL,
+                model="nomic-embed-text"  # Use a smaller embedding model
+            )
+        elif settings.LLM_PROVIDER == "groq":
+            if not settings.GROQ_API_KEY:
+                raise ValueError("GROQ_API_KEY not set in environment variables")
+                
+            # Try to use Groq embeddings if available
+            if GroqEmbeddings:
+                try:
+                    return GroqEmbeddings(
+                        groq_api_key=settings.GROQ_API_KEY,
+                        model_name=settings.GROQ_MODEL_NAME
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to initialize GroqEmbeddings: {str(e)}. Falling back to HuggingFaceEmbeddings.")
+            
+            # Try HuggingFaceEmbeddings first, then fall back to FakeEmbeddings if that fails
+            if HUGGINGFACE_AVAILABLE:
+                try:
+                    logger.info("Attempting to use HuggingFaceEmbeddings as fallback")
+                    
+                    # Explicitly try importing sentence_transformers to diagnose import issues
+                    try:
+                        import sentence_transformers
+                        logger.info(f"sentence_transformers version: {sentence_transformers.__version__}")
+                    except ImportError as st_import_error:
+                        logger.warning(f"Could not import sentence_transformers: {st_import_error}")
+                        
+                    embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+                    
+                    # Test the embeddings with a simple query to ensure they work
+                    try:
+                        test_result = embeddings.embed_query("test")
+                        logger.info(f"HuggingFaceEmbeddings successfully tested: {len(test_result)} dimensions")
+                        return embeddings
+                    except Exception as test_error:
+                        logger.warning(f"HuggingFaceEmbeddings test failed: {str(test_error)}")
+                        raise
+                        
+                except Exception as e:
+                    logger.warning(f"HuggingFaceEmbeddings failed: {str(e)}. Using FakeEmbeddings instead.")
+            else:
+                logger.warning("HuggingFaceEmbeddings not available (import failed)")
+            
+            # Final fallback to FakeEmbeddings
+            logger.info("Using FakeEmbeddings as fallback for embeddings")
+            return FakeEmbeddings(size=768)
+        else:
+            raise ValueError(f"Unsupported LLM provider: {settings.LLM_PROVIDER}")
+    
     def __init__(self):
         """Initialize the knowledge base with ChromaDB."""
-        self.embeddings = OllamaEmbeddings(
-            base_url=settings.OLLAMA_BASE_URL,
-            model="nomic-embed-text"  # Use a smaller embedding model
-        )
+        # Initialize embeddings based on provider
+        self.embeddings = self._initialize_embeddings()
         
         # Initialize ChromaDB
         self.chroma_client = chromadb.PersistentClient(

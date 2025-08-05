@@ -10,6 +10,18 @@ from config.settings import settings
 
 logger = logging.getLogger(__name__)
 
+def check_llm_connection() -> Dict[str, Any]:
+    """Check if the configured LLM provider is running and accessible."""
+    if settings.LLM_PROVIDER == "ollama":
+        return check_ollama_connection()
+    elif settings.LLM_PROVIDER == "groq":
+        return check_groq_connection()
+    else:
+        return {
+            "status": "error",
+            "message": f"Unsupported LLM provider: {settings.LLM_PROVIDER}"
+        }
+
 def check_ollama_connection() -> Dict[str, Any]:
     """Check if Ollama is running and accessible."""
     try:
@@ -20,40 +32,88 @@ def check_ollama_connection() -> Dict[str, Any]:
             model_names = [model.get("name", "") for model in models]
             
             # Check if the required model is available
-            model_available = any(settings.MODEL_NAME in name for name in model_names)
+            model_available = any(settings.OLLAMA_MODEL_NAME in name for name in model_names)
             
             return {
                 "status": "connected",
                 "url": settings.OLLAMA_BASE_URL,
                 "available_models": model_names,
-                "required_model": settings.MODEL_NAME,
+                "required_model": settings.OLLAMA_MODEL_NAME,
                 "model_available": model_available,
-                "message": "Ollama is running and accessible"
+                "message": "Ollama is running and accessible",
+                "provider": "ollama"
             }
         else:
             return {
                 "status": "error",
                 "url": settings.OLLAMA_BASE_URL,
-                "message": f"Ollama responded with status code: {response.status_code}"
+                "message": f"Ollama responded with status code: {response.status_code}",
+                "provider": "ollama"
             }
             
     except requests.exceptions.ConnectionError:
         return {
             "status": "disconnected",
             "url": settings.OLLAMA_BASE_URL,
-            "message": "Cannot connect to Ollama. Please ensure Ollama is running."
+            "message": "Cannot connect to Ollama. Please ensure Ollama is running.",
+            "provider": "ollama"
         }
     except requests.exceptions.Timeout:
         return {
             "status": "timeout",
             "url": settings.OLLAMA_BASE_URL,
-            "message": "Connection to Ollama timed out."
+            "message": "Connection to Ollama timed out.",
+            "provider": "ollama"
         }
     except Exception as e:
         return {
             "status": "error",
             "url": settings.OLLAMA_BASE_URL,
-            "message": f"Error connecting to Ollama: {str(e)}"
+            "message": f"Error connecting to Ollama: {str(e)}",
+            "provider": "ollama"
+        }
+
+def check_groq_connection() -> Dict[str, Any]:
+    """Check if Groq API is accessible with the provided API key."""
+    try:
+        if not settings.GROQ_API_KEY:
+            return {
+                "status": "error",
+                "message": "Groq API key is not configured",
+                "provider": "groq"
+            }
+        
+        # Try to validate Groq API key with a minimal request
+        try:
+            from langchain_groq import ChatGroq
+            
+            # Just initialize the model to check API key validity
+            ChatGroq(temperature=0, groq_api_key=settings.GROQ_API_KEY, model_name=settings.GROQ_MODEL_NAME)
+            
+            return {
+                "status": "connected",
+                "model": settings.GROQ_MODEL_NAME,
+                "model_available": True,
+                "message": "Groq API connection successful",
+                "provider": "groq"
+            }
+        except ImportError:
+            return {
+                "status": "error",
+                "message": "langchain_groq package not installed. Run 'pip install langchain-groq'",
+                "provider": "groq"
+            }
+        except Exception as e:
+            return {
+                "status": "error",
+                "message": f"Error validating Groq API: {str(e)}",
+                "provider": "groq"
+            }
+    except Exception as e:
+        return {
+            "status": "error",
+            "message": f"Unexpected error checking Groq connection: {str(e)}",
+            "provider": "groq"
         }
 
 def sanitize_input(user_input: str) -> str:
@@ -98,7 +158,61 @@ def log_conversation_event(event_type: str, session_id: str, details: Dict[str, 
         "details": details or {}
     }
     
-    logger.info(f"Conversation Event: {log_entry}")
+    # Log the entry
+    logger.info(f"Conversation event: {event_type} - Session: {session_id}")
+    logger.debug(f"Event details: {details}")
+    
+    # Here you could also send the log entry to a database or analytics service
+    
+def get_system_status() -> Dict[str, Any]:
+    """Get the status of all system components."""
+    status = {
+        "timestamp": datetime.now().isoformat()
+    }
+    
+    # Add environment file information (direct reading)
+    try:
+        with open('.env', 'r') as f:
+            env_content = f.read()
+            # Extract provider directly from file
+            import re
+            provider_match = re.search(r'LLM_PROVIDER=(\w+)', env_content)
+            env_provider = provider_match.group(1) if provider_match else None
+            
+            status["env_file"] = {
+                "provider": env_provider,
+                "settings_provider": settings.LLM_PROVIDER,
+                "match": env_provider == settings.LLM_PROVIDER
+            }
+    except Exception as e:
+        status["env_file"] = {
+            "error": str(e),
+            "settings_provider": settings.LLM_PROVIDER
+        }
+    
+    # Check LLM status based on provider
+    if settings.LLM_PROVIDER == "ollama":
+        status["ollama"] = check_ollama_connection()
+        status["llm"] = status["ollama"]
+    elif settings.LLM_PROVIDER == "groq":
+        status["groq"] = check_groq_connection()
+        status["llm"] = status["groq"]
+    else:
+        status["llm"] = {
+            "status": "error",
+            "message": f"Unsupported LLM provider: {settings.LLM_PROVIDER}",
+            "provider": settings.LLM_PROVIDER
+        }
+    
+    # Add settings info
+    status["settings"] = {
+        "provider": settings.LLM_PROVIDER,
+        "model": settings.MODEL_NAME,
+        "temperature": settings.TEMPERATURE,
+        "max_tokens": settings.MAX_TOKENS
+    }
+    
+    return status
 
 def validate_session_id(session_id: str) -> bool:
     """Validate that a session ID has the correct format."""
@@ -108,21 +222,6 @@ def validate_session_id(session_id: str) -> bool:
     # Check if session ID matches expected pattern
     pattern = r'^session_\d{8}_\d{6}$'
     return bool(re.match(pattern, session_id))
-
-def get_system_status() -> Dict[str, Any]:
-    """Get comprehensive system status information."""
-    status = {
-        "timestamp": datetime.now().isoformat(),
-        "ollama": check_ollama_connection(),
-        "settings": {
-            "model_name": settings.MODEL_NAME,
-            "temperature": settings.TEMPERATURE,
-            "max_tokens": settings.MAX_TOKENS,
-            "max_conversation_length": settings.MAX_CONVERSATION_LENGTH
-        }
-    }
-    
-    return status
 
 def extract_keywords(text: str) -> list:
     """Extract keywords from text for better understanding."""

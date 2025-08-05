@@ -4,9 +4,16 @@ import logging
 import random
 from typing import Dict, Any, Optional, List
 
-from langchain_ollama import OllamaLLM
 from langchain.chains import ConversationChain
 from langchain.prompts import PromptTemplate
+from langchain.llms.base import BaseLLM
+
+# Import LLM providers
+from langchain_ollama import OllamaLLM
+try:
+    from langchain_groq import ChatGroq
+except ImportError:
+    ChatGroq = None
 
 from .knowledge_base import KnowledgeBase
 from .memory import ConversationMemory
@@ -29,13 +36,8 @@ class CustomerServiceBot:
         """Initialize the customer service bot."""
         self.session_id = session_id
         
-        # Initialize LLM
-        self.llm = OllamaLLM(
-            base_url=settings.OLLAMA_BASE_URL,
-            model=settings.MODEL_NAME,
-            temperature=settings.TEMPERATURE,
-            num_predict=settings.MAX_TOKENS,
-        )
+        # Initialize LLM based on provider setting
+        self.llm = self._initialize_llm()
         
         # Initialize components
         self.knowledge_base = KnowledgeBase()
@@ -47,7 +49,33 @@ class CustomerServiceBot:
         # Bot state
         self.is_initialized = True
         
-        logger.info(f"CustomerServiceBot initialized for session: {self.memory.session_id}")
+        logger.info(f"CustomerServiceBot initialized for session: {self.memory.session_id} using {settings.LLM_PROVIDER} provider")
+    
+    def _initialize_llm(self) -> BaseLLM:
+        """Initialize the LLM based on the provider setting."""
+        if settings.LLM_PROVIDER == "ollama":
+            return OllamaLLM(
+                base_url=settings.OLLAMA_BASE_URL,
+                model=settings.OLLAMA_MODEL_NAME,
+                temperature=settings.TEMPERATURE,
+                num_predict=settings.MAX_TOKENS,
+            )
+        elif settings.LLM_PROVIDER == "groq":
+            if not ChatGroq:
+                raise ImportError(
+                    "ChatGroq is not available. Please install langchain-groq: pip install langchain-groq"
+                )
+            if not settings.GROQ_API_KEY:
+                raise ValueError("GROQ_API_KEY not set in environment variables")
+                
+            return ChatGroq(
+                temperature=settings.TEMPERATURE,
+                groq_api_key=settings.GROQ_API_KEY,
+                model_name=settings.GROQ_MODEL_NAME,
+                max_tokens=settings.MAX_TOKENS,
+            )
+        else:
+            raise ValueError(f"Unsupported LLM provider: {settings.LLM_PROVIDER}")
     
     def _setup_conversation_chain(self) -> None:
         """Set up the conversation chain with memory and prompts."""
