@@ -70,33 +70,8 @@ class KnowledgeBase:
                 except Exception as e:
                     logger.warning(f"Failed to initialize GroqEmbeddings: {str(e)}. Falling back to HuggingFaceEmbeddings.")
             
-            # Try HuggingFaceEmbeddings first, then fall back to FakeEmbeddings if that fails
-            if HUGGINGFACE_AVAILABLE:
-                try:
-                    logger.info("Attempting to use HuggingFaceEmbeddings as fallback")
-                    
-                    # Explicitly try importing sentence_transformers to diagnose import issues
-                    try:
-                        import sentence_transformers
-                        logger.info(f"sentence_transformers version: {sentence_transformers.__version__}")
-                    except ImportError as st_import_error:
-                        logger.warning(f"Could not import sentence_transformers: {st_import_error}")
-                        
-                    embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
-                    
-                    # Test the embeddings with a simple query to ensure they work
-                    try:
-                        test_result = embeddings.embed_query("test")
-                        logger.info(f"HuggingFaceEmbeddings successfully tested: {len(test_result)} dimensions")
-                        return embeddings
-                    except Exception as test_error:
-                        logger.warning(f"HuggingFaceEmbeddings test failed: {str(test_error)}")
-                        raise
-                        
-                except Exception as e:
-                    logger.warning(f"HuggingFaceEmbeddings failed: {str(e)}. Using FakeEmbeddings instead.")
-            else:
-                logger.warning("HuggingFaceEmbeddings not available (import failed)")
+            # Always fall back to FakeEmbeddings to avoid PyTorch issues
+            logger.warning("Skipping HuggingFace embeddings due to PyTorch compatibility issues")
             
             # Final fallback to FakeEmbeddings
             logger.info("Using FakeEmbeddings as fallback for embeddings")

@@ -54,12 +54,17 @@ class CustomerServiceBot:
     def _initialize_llm(self) -> BaseLLM:
         """Initialize the LLM based on the provider setting."""
         if settings.LLM_PROVIDER == "ollama":
-            return OllamaLLM(
-                base_url=settings.OLLAMA_BASE_URL,
-                model=settings.OLLAMA_MODEL_NAME,
-                temperature=settings.TEMPERATURE,
-                num_predict=settings.MAX_TOKENS,
-            )
+            try:
+                return OllamaLLM(
+                    base_url=settings.OLLAMA_BASE_URL,
+                    model=settings.OLLAMA_MODEL_NAME,
+                    temperature=settings.TEMPERATURE,
+                    num_predict=settings.MAX_TOKENS,
+                )
+            except Exception as e:
+                logger.error(f"Failed to initialize Ollama LLM: {str(e)}")
+                raise
+                
         elif settings.LLM_PROVIDER == "groq":
             if not ChatGroq:
                 raise ImportError(
@@ -67,13 +72,23 @@ class CustomerServiceBot:
                 )
             if not settings.GROQ_API_KEY:
                 raise ValueError("GROQ_API_KEY not set in environment variables")
+            
+            try:
+                # Test the Groq API key by making a simple request
+                logger.info(f"Initializing Groq with model: {settings.GROQ_MODEL_NAME}")
+                groq_llm = ChatGroq(
+                    temperature=settings.TEMPERATURE,
+                    groq_api_key=settings.GROQ_API_KEY,
+                    model_name=settings.GROQ_MODEL_NAME,
+                    max_tokens=settings.MAX_TOKENS,
+                )
                 
-            return ChatGroq(
-                temperature=settings.TEMPERATURE,
-                groq_api_key=settings.GROQ_API_KEY,
-                model_name=settings.GROQ_MODEL_NAME,
-                max_tokens=settings.MAX_TOKENS,
-            )
+                # Return the initialized LLM
+                return groq_llm
+                
+            except Exception as e:
+                logger.error(f"Failed to initialize Groq LLM: {str(e)}")
+                raise
         else:
             raise ValueError(f"Unsupported LLM provider: {settings.LLM_PROVIDER}")
     
@@ -104,9 +119,25 @@ class CustomerServiceBot:
     def _get_knowledge_base_context(self, query: str) -> str:
         """Get relevant context from the knowledge base."""
         try:
+            # Special case handling for common queries
+            query_lower = query.lower()
+            
+            if "billing history" in query_lower or "view bill" in query_lower:
+                # Direct query for billing history information
+                billing_context = self.knowledge_base.get_context_for_query("billing history view account settings")
+                if billing_context and "No relevant information" not in billing_context:
+                    return billing_context
+                    
+            if "refund" in query_lower or "money back" in query_lower:
+                # Direct query for refund information
+                refund_context = self.knowledge_base.get_context_for_query("refund policy money back guarantee")
+                if refund_context and "No relevant information" not in refund_context:
+                    return refund_context
+                    
+            # Regular query for other cases
             return self.knowledge_base.get_context_for_query(query)
         except Exception as e:
-            logger.error(f"Error retrieving knowledge base context: {e}")
+            logger.error(f"Error retrieving knowledge base context: {str(e)}")
             return ""
     
     def _generate_rag_response(self, user_input: str) -> str:
@@ -130,9 +161,9 @@ class CustomerServiceBot:
             
             try:
                 # Try invoking the model with the modern method first
-                if hasattr(self.llm, 'invoke'):
+                if hasattr(self.llm, "invoke"):
                     response = self.llm.invoke(formatted_prompt)
-                    if hasattr(response, 'content'):
+                    if hasattr(response, "content"):
                         return response.content.strip()
                     else:
                         return str(response).strip()
@@ -141,7 +172,7 @@ class CustomerServiceBot:
                     response = self.llm(formatted_prompt)
                     if isinstance(response, str):
                         return response.strip()
-                    elif hasattr(response, 'content'):
+                    elif hasattr(response, "content"):
                         return response.content.strip()
                     else:
                         return str(response).strip()
@@ -177,7 +208,12 @@ class CustomerServiceBot:
         
         if escalation_requested:
             response = ESCALATION_MESSAGE
+            # Initialize kb_info for escalation path
+            kb_info = {"status": "not_used"}
         else:
+            # Initialize kb_info with a default value
+            kb_info = {"status": "error"}
+            
             try:
                 # Generate response using RAG if knowledge base is available
                 kb_info = self.knowledge_base.get_collection_info()
@@ -220,7 +256,7 @@ class CustomerServiceBot:
         history = []
         
         for message in messages:
-            if hasattr(message, 'content'):
+            if hasattr(message, "content"):
                 message_type = "user" if message.__class__.__name__ == "HumanMessage" else "assistant"
                 history.append({
                     "role": message_type,

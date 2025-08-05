@@ -37,7 +37,9 @@ Customer Question: {question}
 
 Please provide a clear, helpful answer based on the information above. If the information doesn't fully address the question, acknowledge what you can help with and suggest next steps."""
 
-RAG_PROMPT_TEMPLATE = """You are a customer service representative. Use the following pieces of context to answer the customer's question. If you don't know the answer based on the context, say that you don't know and offer to escalate to a human agent.
+RAG_PROMPT_TEMPLATE = """You are a customer service representative. Use the following pieces of context to answer the customer's question in a helpful and complete way.
+
+When answering questions about account features, billing, or how to do something, always provide specific, step-by-step instructions from the context.
 
 Context:
 {context}
@@ -54,7 +56,8 @@ GREETING_MESSAGES = [
 
 ESCALATION_KEYWORDS = [
     "speak to human", "human agent", "transfer", "escalate", "manager", 
-    "supervisor", "complaint", "refund", "cancel my account", "legal"
+    "supervisor", "complaint", "cancel my account", "legal",
+    "speak with someone", "talk to a person", "real person", "need a human"
 ]
 
 ESCALATION_MESSAGE = f"""I understand you'd like to speak with a human representative. I'm transferring you to one of our customer service specialists who will be better able to assist you with this matter.

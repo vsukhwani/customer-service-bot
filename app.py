@@ -203,11 +203,19 @@ def handle_user_input():
                         st.info("🔄 This conversation has been flagged for human agent review.")
                     
                 except Exception as e:
-                    error_msg = "I apologize, but I'm experiencing technical difficulties. Please try again."
-                    st.error(error_msg)
+                    # Add more detailed error logging
+                    error_type = type(e).__name__
+                    error_msg = str(e)
+                    logger.error(f"Error in handle_user_input: {error_type} - {error_msg}")
+                    
+                    # Display a more helpful error message
+                    friendly_error = "I apologize, but I'm experiencing technical difficulties. Please try again."
+                    st.error(f"{friendly_error}\n\nError details: {error_type} - {error_msg}")
+                    
+                    # Add the error message to chat history
                     st.session_state.messages.append({
                         "role": "assistant",
-                        "content": error_msg,
+                        "content": friendly_error,
                         "timestamp": datetime.now()
                     })
 
