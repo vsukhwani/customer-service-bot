@@ -331,6 +331,18 @@ def main():
                     "   • Unix: `./restart.sh`"
                 )
                 
+                # Add JavaScript to automatically refresh the page after 1 second
+                st.markdown(
+                    """
+                    <script>
+                    setTimeout(function() {
+                        window.location.reload();
+                    }, 1000);
+                    </script>
+                    """,
+                    unsafe_allow_html=True
+                )
+                
                 # Create button to open the restart guide
                 if st.sidebar.button("📋 Restart Guide", key="restart_guide"):
                     st.sidebar.markdown("""

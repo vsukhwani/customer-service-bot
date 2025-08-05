@@ -31,7 +31,7 @@ class Settings:
     """Application settings loaded from environment variables."""
     
     # LLM Provider
-    LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "ollama")  # "ollama" or "groq"
+    LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "groq")  # "groq" (default) or "ollama"
     
     # Ollama Configuration
     OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
